@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeetingMap - which search topics will actually book meetings</title>
+<meta name="description" content="Paste a keyword list with volume, difficulty and intent. MeetingMap ranks topics by the qualified meetings they could realistically book and shows the traffic needed to hit a target.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MeetingMap</h1>
+  <p class="sub">Search growth is only worth doing if it ends in meetings with the right buyers. Paste your keyword list (volume, difficulty and intent) and your funnel rates, and MeetingMap estimates the visits each topic could win, the leads and meetings those turn into, ranks the topics, and tells you how much traffic you need to book your target number of meetings. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Rank topics</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">Estimates from the rates you set. Replace the defaults with your own conversion data as you collect it.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+function parse(text) {
+  var lines = String(text || '').split(/\r?\n/).filter(function (l) { return l.trim(); }), rows = [], bad = 0;
+  lines.forEach(function (l, i) {
+    var p = l.split(',').map(function (x) { return x.trim(); }), v = parseFloat(p[1]), d = parseFloat(p[2]);
+    if (isNaN(v) || isNaN(d)) { if (i > 0) bad++; return; }
+    rows.push({ keyword: p[0], volume: v, difficulty: d, intent: (p[3] || 'informational').toLowerCase() });
+  });
+  return { rows: rows, bad: bad };
+}
+function ctrFor(difficulty) { return difficulty < 30 ? 0.25 : difficulty < 50 ? 0.12 : difficulty < 70 ? 0.05 : 0.02; }
+function estimate(rows, s) {
+  var conv = s.visitToLead || { informational: 0.004, commercial: 0.02, transactional: 0.04, navigational: 0.01 }, l2m = s.leadToMeeting == null ? 0.3 : s.leadToMeeting;
+  return rows.map(function (r) {
+    var visits = r.volume * ctrFor(r.difficulty), leads = visits * (conv[r.intent] == null ? 0.005 : conv[r.intent]), meetings = leads * l2m;
+    return { keyword: r.keyword, intent: r.intent, volume: r.volume, difficulty: r.difficulty, visits: visits, leads: leads, meetings: meetings };
+  }).sort(function (a, b) { return b.meetings - a.meetings; });
+}
+function plan(rows, s) {
+  var est = estimate(rows, s), total = est.reduce(function (a, r) { return a + r.meetings; }, 0), visits = est.reduce(function (a, r) { return a + r.visits; }, 0);
+  var target = s.targetMeetings || 10, per = visits ? total / visits : 0, need = per ? Math.ceil(target / per) : null, cum = 0, top = [];
+  for (var i = 0; i < est.length && cum < target; i++) { top.push(est[i]); cum += est[i].meetings; }
+  return { est: est, total: total, visits: visits, target: target, needVisits: need, topToTarget: top, reachable: total >= target };
+}
+function run(inputs) {
+  var s; try { s = JSON.parse(inputs[1] || '{}'); } catch (e) { return { error: 'Settings must be valid JSON: ' + e.message }; }
+  var p = parse(inputs[0]); if (!p.rows.length) return { error: 'Use: keyword, volume, difficulty, intent' };
+  var r = plan(p.rows, s), f1 = function (n) { return n < 10 ? n.toFixed(2) : Math.round(n).toLocaleString('en-US'); };
+  return {
+    stats: [['meetings per month if all won', f1(r.total)], ['visits per month', f1(r.visits)], ['target meetings', r.target], ['visits needed for target', r.needVisits == null ? '-' : r.needVisits.toLocaleString('en-US')], ['topics to target', r.reachable ? r.topToTarget.length : 'not enough']],
+    table: { head: ['Topic', 'Intent', 'Volume', 'Difficulty', 'Est. visits', 'Est. meetings'], rows: r.est.map(function (e) { return [e.keyword, e.intent, e.volume, e.difficulty, f1(e.visits), f1(e.meetings)]; }) },
+    items: [{ sev: r.reachable ? 'ok' : 'high', title: r.reachable ? 'Start with these ' + r.topToTarget.length + ' topics' : 'This keyword list cannot reach ' + r.target + ' meetings a month', text: r.reachable ? r.topToTarget.map(function (t) { return t.keyword; }).join('\n') : 'Add higher-intent topics or lower-difficulty variations.' }]
+  };
+}
+var SAMPLE_INPUTS = ['keyword,volume,difficulty,intent\nai receptionist for dental clinics,320,22,commercial\nbest crm for small agencies,2400,68,commercial\nwhat is lead scoring,5400,55,informational\nhubspot implementation partner india,210,18,transactional\nhow to automate follow ups,1900,35,informational\nmissed call text back software,480,28,transactional\nsales automation agency pricing,140,15,transactional', JSON.stringify({ targetMeetings: 5, leadToMeeting: 0.3 }, null, 1)];
+
+// CORE END
+
+var LABELS = ["Keywords (CSV: keyword, volume, difficulty, intent)", "Funnel settings (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
